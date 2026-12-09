@@ -478,6 +478,32 @@ export function createApiRouter(): Router {
     res.json({ deleted: true });
   });
 
+  // Dynamic unique destination cities from curated_places.destination in alphabetical order
+  router.get('/places/destinations', (_req, res) => {
+    const db = getDb();
+    const rows = db
+      .prepare(
+        "SELECT DISTINCT TRIM(destination) AS destination FROM curated_places WHERE TRIM(destination) <> '' ORDER BY LOWER(TRIM(destination)) ASC"
+      )
+      .all() as Array<{ destination: string }>;
+
+    const dedupedMap = new Map<string, string>();
+    for (const row of rows) {
+      const cleaned = normalizeWhitespace(row.destination);
+      if (!cleaned) continue;
+      const key = cleaned.toLowerCase();
+      if (!dedupedMap.has(key)) {
+        dedupedMap.set(key, cleaned);
+      }
+    }
+
+    const destinations = Array.from(dedupedMap.values()).sort((a, b) =>
+      a.localeCompare(b, 'en', { sensitivity: 'base' })
+    );
+
+    res.json({ destinations });
+  });
+
   // Curated places discovery (supports state, destination, category, interest, max_cost_paise, and search q)
   router.get('/places', (req, res) => {
     const db = getDb();
@@ -549,7 +575,16 @@ export function createApiRouter(): Router {
       .prepare('SELECT DISTINCT state, destination FROM curated_places ORDER BY state ASC, destination ASC')
       .all() as Array<{ state: string; destination: string }>;
 
-    const destinations = Array.from(new Set(stateCities.map((r) => r.destination)));
+    const destMap = new Map<string, string>();
+    for (const row of stateCities) {
+      const cleaned = normalizeWhitespace(row.destination);
+      if (!cleaned) continue;
+      const key = cleaned.toLowerCase();
+      if (!destMap.has(key)) destMap.set(key, cleaned);
+    }
+    const destinations = Array.from(destMap.values()).sort((a, b) =>
+      a.localeCompare(b, 'en', { sensitivity: 'base' })
+    );
     const states = Array.from(new Set(stateCities.map((r) => r.state)));
 
     res.json({

@@ -5,6 +5,7 @@ import {
   applySuggestedPlan,
   createTrip,
   fetchBudgetSummary,
+  fetchDestinations,
   fetchItinerary,
   fetchPlaces,
   fetchTrips,
@@ -26,7 +27,6 @@ import { ExplorePlacesView } from './components/ExplorePlacesView.tsx';
 import { Header } from './components/Header.tsx';
 import { ItineraryView } from './components/ItineraryView.tsx';
 import { TripSetupView } from './components/TripSetupView.tsx';
-import { ALL_SUPPORTED_DESTINATIONS } from './data/samplePlaces.ts';
 import type {
   AuthResponse,
   AuthUser,
@@ -70,6 +70,13 @@ export default function App() {
   const [tripFormMode, setTripFormMode] = useState<'create' | 'edit'>('create');
   const [trips, setTrips] = useState<Trip[]>([]);
   const [places, setPlaces] = useState<CuratedPlace[]>([]);
+  const [destinations, setDestinations] = useState<string[]>([]);
+  const [destinationsLoading, setDestinationsLoading] = useState<boolean>(true);
+  const [destinationsError, setDestinationsError] = useState<string | null>(null);
+  const [selectedDestination, setSelectedDestination] = useState<string>('');
+  const [selectedDestinationPlaces, setSelectedDestinationPlaces] = useState<CuratedPlace[]>([]);
+  const [selectedDestinationPlacesLoading, setSelectedDestinationPlacesLoading] = useState<boolean>(false);
+  const [selectedDestinationPlacesError, setSelectedDestinationPlacesError] = useState<string | null>(null);
   const [activeTripItems, setActiveTripItems] = useState<ItineraryItem[]>([]);
   const [budgetSummary, setBudgetSummary] = useState<TripBudgetSummary | null>(null);
   const [activeTripId, setActiveTripId] = useState<string | null>(null);
@@ -155,11 +162,40 @@ export default function App() {
     }
   }, []);
 
-  // Load public curated places catalog on startup (trips remain private behind authentication)
+  const loadDestinations = useCallback(async () => {
+    setDestinationsLoading(true);
+    setDestinationsError(null);
+    try {
+      const res = await fetchDestinations();
+      const uniqueMap = new Map<string, string>();
+      for (const raw of res.destinations) {
+        const cleaned = raw.trim().replace(/\s+/g, ' ');
+        if (!cleaned) continue;
+        const key = cleaned.toLowerCase();
+        if (!uniqueMap.has(key)) uniqueMap.set(key, cleaned);
+      }
+      const sorted = Array.from(uniqueMap.values()).sort((a, b) =>
+        a.localeCompare(b, 'en', { sensitivity: 'base' })
+      );
+      setDestinations(sorted);
+    } catch (err) {
+      setDestinations([]);
+      setDestinationsError(
+        err instanceof Error
+          ? err.message
+          : 'Failed to load destination cities from the database.'
+      );
+    } finally {
+      setDestinationsLoading(false);
+    }
+  }, []);
+
+  // Load public destination list and curated places catalog on startup (trips remain private behind authentication)
   useEffect(() => {
     let cancelled = false;
 
-    async function loadPlacesFromBackend() {
+    async function loadCatalogFromBackend() {
+      await loadDestinations();
       try {
         const placesRes = await fetchPlaces({});
         if (!cancelled) {
@@ -175,11 +211,11 @@ export default function App() {
       }
     }
 
-    void loadPlacesFromBackend();
+    void loadCatalogFromBackend();
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [loadDestinations]);
 
   // Load authenticated user's trips whenever signed-in user changes
   useEffect(() => {
@@ -266,16 +302,53 @@ export default function App() {
     [trips, activeTripId]
   );
 
-  const destinations = useMemo(
-    () =>
-      Array.from(
-        new Set([
-          ...ALL_SUPPORTED_DESTINATIONS,
-          ...places.map((p) => p.destination),
-        ])
-      ),
-    [places]
-  );
+  // Sync selectedDestination when activeTrip changes
+  useEffect(() => {
+    if (activeTrip?.destination) {
+      setSelectedDestination(activeTrip.destination);
+    }
+  }, [activeTrip?.trip_id, activeTrip?.destination]);
+
+  // Fetch places associated with the currently selected destination from the database
+  useEffect(() => {
+    const trimmedDest = selectedDestination.trim().replace(/\s+/g, ' ');
+    if (!trimmedDest) {
+      setSelectedDestinationPlaces([]);
+      setSelectedDestinationPlacesError(null);
+      setSelectedDestinationPlacesLoading(false);
+      return;
+    }
+
+    let cancelled = false;
+    setSelectedDestinationPlacesLoading(true);
+    setSelectedDestinationPlacesError(null);
+
+    fetchPlaces({ destination: trimmedDest })
+      .then((res) => {
+        if (!cancelled) {
+          setSelectedDestinationPlaces(res.places);
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setSelectedDestinationPlaces([]);
+          setSelectedDestinationPlacesError(
+            err instanceof Error
+              ? err.message
+              : 'Failed to load places for the selected destination.'
+          );
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setSelectedDestinationPlacesLoading(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedDestination]);
 
   const sortedActiveTripItems = useMemo(
     () =>
@@ -470,6 +543,7 @@ export default function App() {
     try {
       const res = await resetSamplePlaces();
       setPlaces(res.places);
+      await loadDestinations();
       return {
         restoredCount: res.restoredCount,
         duplicatesRemoved: res.duplicatesRemoved,
@@ -541,6 +615,16 @@ export default function App() {
             onOpenAuthModal={openAuthModal}
             activeTrip={activeTrip}
             destinations={destinations}
+            destinationsLoading={destinationsLoading}
+            destinationsError={destinationsError}
+            onRetryDestinations={() => {
+              void loadDestinations();
+            }}
+            selectedDestination={selectedDestination}
+            onSelectDestination={setSelectedDestination}
+            selectedDestinationPlacesCount={selectedDestinationPlaces.length}
+            selectedDestinationPlacesLoading={selectedDestinationPlacesLoading}
+            selectedDestinationPlacesError={selectedDestinationPlacesError}
             formMode={tripFormMode}
             onChangeFormMode={setTripFormMode}
             originInputRef={originInputRef}
@@ -555,6 +639,7 @@ export default function App() {
             authUser={authUser}
             onOpenAuthModal={openAuthModal}
             activeTrip={activeTrip}
+            selectedDestination={selectedDestination}
             places={places}
             itineraryItems={sortedActiveTripItems}
             onAddPlaceToDay={handleAddPlaceToDay}

@@ -1,19 +1,17 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent, type RefObject } from 'react';
+import { useEffect, useRef, useState, type FormEvent, type RefObject } from 'react';
 import {
   AlertCircle,
   ArrowRight,
   Calendar,
   CheckCircle2,
-  ChevronDown,
-  MapPin,
   Navigation,
   Sparkles,
   User,
   Users,
   Wallet,
 } from 'lucide-react';
-import { DESTINATION_CATALOG } from '../data/samplePlaces.ts';
 import type { AuthUser, Trip, ViewTab } from '../types.ts';
+import { DestinationDropdown } from './DestinationDropdown.tsx';
 import {
   countDaysInclusive,
   formatPaiseExact,
@@ -28,6 +26,14 @@ interface TripSetupViewProps {
   onOpenAuthModal: (contextMessage?: string) => void;
   activeTrip: Trip | null;
   destinations: string[];
+  destinationsLoading: boolean;
+  destinationsError: string | null;
+  onRetryDestinations: () => void;
+  selectedDestination: string;
+  onSelectDestination: (city: string) => void;
+  selectedDestinationPlacesCount: number;
+  selectedDestinationPlacesLoading: boolean;
+  selectedDestinationPlacesError: string | null;
   formMode: 'create' | 'edit';
   onChangeFormMode: (mode: 'create' | 'edit') => void;
   originInputRef?: RefObject<HTMLInputElement | null>;
@@ -64,6 +70,14 @@ export function TripSetupView({
   onOpenAuthModal,
   activeTrip,
   destinations,
+  destinationsLoading,
+  destinationsError,
+  onRetryDestinations,
+  selectedDestination,
+  onSelectDestination,
+  selectedDestinationPlacesCount,
+  selectedDestinationPlacesLoading,
+  selectedDestinationPlacesError,
   formMode,
   onChangeFormMode,
   originInputRef,
@@ -77,7 +91,7 @@ export function TripSetupView({
   const [ownerIdOverride, setOwnerIdOverride] = useState<string>('');
   const [origin, setOrigin] = useState<string>(activeTrip?.origin || 'Delhi');
   const [destination, setDestination] = useState<string>(
-    (activeTrip?.destination || destinations[0] || 'JAIPUR').toUpperCase()
+    activeTrip?.destination || selectedDestination || ''
   );
   const [departureDate, setDepartureDate] = useState<string>(
     activeTrip?.departure_date || '2026-12-22'
@@ -95,24 +109,7 @@ export function TripSetupView({
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [successNotice, setSuccessNotice] = useState<string | null>(null);
-  const [destDropdownOpen, setDestDropdownOpen] = useState(false);
-  const [destSearchActive, setDestSearchActive] = useState(false);
-  const destContainerRef = useRef<HTMLDivElement | null>(null);
   const lastSavedTripIdRef = useRef<string | null>(null);
-
-  useEffect(() => {
-    function handleOutsideClick(event: MouseEvent) {
-      if (
-        destContainerRef.current &&
-        !destContainerRef.current.contains(event.target as Node)
-      ) {
-        setDestDropdownOpen(false);
-        setDestSearchActive(false);
-      }
-    }
-    document.addEventListener('mousedown', handleOutsideClick);
-    return () => document.removeEventListener('mousedown', handleOutsideClick);
-  }, []);
 
   useEffect(() => {
     setFormError(null);
@@ -125,7 +122,7 @@ export function TripSetupView({
       setOwnerName(activeTrip.owner_name);
       setOwnerIdOverride(activeTrip.owner_id);
       setOrigin(activeTrip.origin);
-      setDestination(activeTrip.destination.toUpperCase());
+      setDestination(activeTrip.destination);
       setDepartureDate(activeTrip.departure_date);
       setReturnDate(activeTrip.return_date);
       setTravelersInput(String(activeTrip.travelers));
@@ -177,7 +174,7 @@ export function TripSetupView({
       return;
     }
     if (!destination.trim()) {
-      setFormError('Please enter a destination.');
+      setFormError('Please select a destination city from the dropdown.');
       return;
     }
     if (!departureDate || !returnDate) {
@@ -234,41 +231,10 @@ export function TripSetupView({
     }
   }
 
-  const extraDestinations = useMemo(() => {
-    const catalogSet = new Set(
-      DESTINATION_CATALOG.flatMap((g) =>
-        g.destinations.map((d) => d.destination.toLowerCase())
-      )
-    );
-    return destinations.filter((d) => !catalogSet.has(d.toLowerCase()));
-  }, [destinations]);
-
-  const filteredDestinationGroups = useMemo(() => {
-    const q = destSearchActive ? destination.trim().toLowerCase() : '';
-    const groups = DESTINATION_CATALOG.map((group) => ({
-      region: group.region,
-      destinations: group.destinations.filter(
-        (d) =>
-          !q ||
-          d.destination.toLowerCase().includes(q) ||
-          d.state.toLowerCase().includes(q)
-      ),
-    })).filter((g) => g.destinations.length > 0);
-
-    const customMatches = extraDestinations
-      .filter((d) => !q || d.toLowerCase().includes(q))
-      .map((d) => ({ destination: d, state: 'India' }));
-
-    if (customMatches.length > 0) {
-      groups.push({ region: 'Other Saved' as never, destinations: customMatches });
-    }
-    return groups;
-  }, [destination, destSearchActive, extraDestinations]);
-
   return (
     <div>
       {/* Full-Bleed Sunset Hero Section preserving exact WanderAI visual design */}
-      <section className="relative min-h-[calc(100vh-110px)] overflow-hidden">
+      <section className="relative min-h-[calc(100vh-110px)] overflow-x-clip">
         <img
           src="/assets/aistudio/Screenshot_2026-12-09_114648_a71bb184.png"
           alt="Airplane wing above sunset clouds"
@@ -456,121 +422,39 @@ export function TripSetupView({
                     </div>
                   </div>
 
-                  <div ref={destContainerRef} className="relative">
-                    <label
-                      htmlFor="trip-destination"
-                      className="block text-[11px] font-medium uppercase tracking-wider text-slate-400"
-                    >
-                      Destination (24 Cities)
-                    </label>
-                    <div className="mt-1 flex items-center gap-2 rounded-xl border border-white/12 bg-[#1B2436]/90 px-3 py-2 focus-within:border-[#DFC486]">
-                      <MapPin className="h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden="true" />
-                      <input
-                        id="trip-destination"
-                        type="text"
-                        role="combobox"
-                        aria-expanded={destDropdownOpen}
-                        aria-controls="destination-listbox"
-                        aria-autocomplete="list"
-                        value={destination}
-                        onFocus={() => {
-                          setDestDropdownOpen(true);
-                          setDestSearchActive(false);
-                        }}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Escape') {
-                            setDestDropdownOpen(false);
-                            setDestSearchActive(false);
-                          }
-                        }}
-                        onChange={(e) => {
-                          const el = e.currentTarget;
-                          const start = el.selectionStart;
-                          const end = el.selectionEnd;
-                          setDestination(el.value.toUpperCase());
-                          setDestDropdownOpen(true);
-                          setDestSearchActive(true);
-                          if (start !== null && end !== null) {
-                            requestAnimationFrame(() => {
-                              if (document.activeElement === el) {
-                                el.setSelectionRange(start, end);
-                              }
-                            });
-                          }
-                        }}
-                        placeholder="SEARCH OR SELECT CITY"
-                        required
-                        className="w-full bg-transparent text-xs uppercase text-[#F5F3EE] placeholder:text-slate-500 focus:outline-none"
-                      />
-                      <button
-                        type="button"
-                        aria-label="Toggle destination list"
-                        onClick={() => {
-                          setDestDropdownOpen((prev) => !prev);
-                          setDestSearchActive(false);
-                        }}
-                        className="text-slate-400 hover:text-[#DFC486] transition-colors shrink-0"
+                  <div>
+                    <div className="flex items-center justify-between gap-2">
+                      <label
+                        htmlFor="trip-destination"
+                        className="block text-[11px] font-medium uppercase tracking-wider text-slate-400"
                       >
-                        <ChevronDown
-                          className={`h-3.5 w-3.5 transition-transform ${
-                            destDropdownOpen ? 'rotate-180' : ''
-                          }`}
-                          aria-hidden="true"
-                        />
-                      </button>
+                        Destination
+                      </label>
+                      {destination.trim() && (
+                        <span className="text-[10px] text-[#DFC486] tabular-nums">
+                          {selectedDestinationPlacesLoading
+                            ? 'Fetching places...'
+                            : selectedDestinationPlacesError
+                            ? 'Places load failed'
+                            : `${selectedDestinationPlacesCount} ${
+                                selectedDestinationPlacesCount === 1 ? 'place' : 'places'
+                              }`}
+                        </span>
+                      )}
                     </div>
-
-                    {destDropdownOpen && (
-                      <div
-                        id="destination-listbox"
-                        role="listbox"
-                        aria-label="Indian destinations"
-                        className="absolute left-0 right-0 z-40 mt-1.5 max-h-64 overflow-y-auto rounded-xl border border-white/15 bg-[#111722] p-1.5 shadow-2xl"
-                      >
-                        {filteredDestinationGroups.length === 0 ? (
-                          <div className="px-3 py-2 text-xs text-slate-400">
-                            No matching curated city — you can still enter &ldquo;{destination}&rdquo;.
-                          </div>
-                        ) : (
-                          filteredDestinationGroups.map((group) => (
-                            <div key={group.region} className="mb-1.5 last:mb-0">
-                              <div className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-[#DFC486]/85">
-                                {group.region}
-                              </div>
-                              {group.destinations.map((item) => {
-                                const isSelected =
-                                  destination.trim().toLowerCase() ===
-                                  item.destination.toLowerCase();
-                                return (
-                                  <button
-                                    key={item.destination}
-                                    type="button"
-                                    role="option"
-                                    aria-selected={isSelected}
-                                    onClick={() => {
-                                      setDestination(item.destination.toUpperCase());
-                                      setDestDropdownOpen(false);
-                                      setDestSearchActive(false);
-                                      setFormError(null);
-                                    }}
-                                    className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors ${
-                                      isSelected
-                                        ? 'bg-[#DFC486]/20 text-[#DFC486] font-semibold'
-                                        : 'text-slate-200 hover:bg-white/10'
-                                    }`}
-                                  >
-                                    <span>{item.destination}</span>
-                                    <span className="text-[11px] text-slate-400">
-                                      {item.state}
-                                    </span>
-                                  </button>
-                                );
-                              })}
-                            </div>
-                          ))
-                        )}
-                      </div>
-                    )}
+                    <DestinationDropdown
+                      id="trip-destination"
+                      value={destination}
+                      destinations={destinations}
+                      loading={destinationsLoading}
+                      error={destinationsError}
+                      onRetry={onRetryDestinations}
+                      onChange={(city) => {
+                        setDestination(city);
+                        onSelectDestination(city);
+                        setFormError(null);
+                      }}
+                    />
                   </div>
                 </div>
 

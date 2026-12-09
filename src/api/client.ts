@@ -136,6 +136,10 @@ export function deleteTrip(tripId: string): Promise<{ deleted: boolean }> {
   });
 }
 
+export function fetchDestinations(): Promise<{ destinations: string[] }> {
+  return requestJson('/api/places/destinations');
+}
+
 export function fetchPlaces(filters: {
   state?: string;
   destination?: string;

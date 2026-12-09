@@ -28,6 +28,7 @@ interface ExplorePlacesViewProps {
   authUser: AuthUser | null;
   onOpenAuthModal: (contextMessage?: string) => void;
   activeTrip: Trip | null;
+  selectedDestination?: string;
   places: CuratedPlace[];
   itineraryItems: ItineraryItem[];
   onAddPlaceToDay: (placeId: string, day: number) => Promise<void>;
@@ -48,6 +49,7 @@ export function ExplorePlacesView({
   authUser,
   onOpenAuthModal,
   activeTrip,
+  selectedDestination = '',
   places: allPlaces,
   itineraryItems,
   onAddPlaceToDay,
@@ -67,6 +69,8 @@ export function ExplorePlacesView({
   const [backendDestPlaces, setBackendDestPlaces] = useState<CuratedPlace[] | null>(null);
   const [destFetchFailed, setDestFetchFailed] = useState<boolean>(false);
 
+  const effectiveDestination = activeTrip?.destination || selectedDestination.trim();
+
   const totalDays = activeTrip
     ? countDaysInclusive(activeTrip.departure_date, activeTrip.return_date)
     : 1;
@@ -78,11 +82,11 @@ export function ExplorePlacesView({
     setSearchQuery('');
     setError(null);
     setDestFetchFailed(false);
-  }, [activeTrip?.trip_id, activeTrip?.destination]);
+  }, [activeTrip?.trip_id, effectiveDestination]);
 
   // Fetch destination-scoped places directly from Express + SQLite backend
   useEffect(() => {
-    if (!activeTrip?.destination) {
+    if (!effectiveDestination) {
       setBackendDestPlaces(null);
       setDestFetchFailed(false);
       return;
@@ -90,7 +94,7 @@ export function ExplorePlacesView({
 
     let cancelled = false;
     setDestFetchFailed(false);
-    const normalizedDest = activeTrip.destination.trim().replace(/\s+/g, ' ');
+    const normalizedDest = effectiveDestination.trim().replace(/\s+/g, ' ');
     fetchPlaces({ destination: normalizedDest })
       .then((res) => {
         if (!cancelled) {
@@ -113,32 +117,33 @@ export function ExplorePlacesView({
     return () => {
       cancelled = true;
     };
-  }, [activeTrip?.destination, allPlaces]);
+  }, [effectiveDestination, allPlaces]);
 
-  // All curated places belonging strictly to the active trip's destination
+  // All curated places belonging strictly to the active destination
   const destinationPlaces = useMemo(() => {
-    if (!activeTrip?.destination || destFetchFailed) return [];
-    const targetNorm = normalizeDestinationName(activeTrip.destination);
+    if (!effectiveDestination || destFetchFailed) return [];
+    const targetNorm = normalizeDestinationName(effectiveDestination);
     if (!targetNorm) return [];
     const source = backendDestPlaces ?? allPlaces;
     return filterPlaces(source, {
-      destination: activeTrip.destination,
+      destination: effectiveDestination,
     }).filter((p) => normalizeDestinationName(p.destination) === targetNorm);
-  }, [backendDestPlaces, destFetchFailed, allPlaces, activeTrip?.destination]);
+  }, [backendDestPlaces, destFetchFailed, allPlaces, effectiveDestination]);
 
   // Filter strictly within the selected destination by interest, budget cap, and name search
   const filteredPlaces = useMemo(() => {
-    if (!activeTrip?.destination) return [];
+    if (!effectiveDestination) return [];
     return filterPlaces(destinationPlaces, {
-      destination: activeTrip.destination,
+      destination: effectiveDestination,
       interest: selectedInterest,
-      max_cost_paise: withinBudgetOnly ? activeTrip.daily_budget_paise : undefined,
+      max_cost_paise:
+        withinBudgetOnly && activeTrip ? activeTrip.daily_budget_paise : undefined,
       q: searchQuery,
     });
   }, [
     destinationPlaces,
-    activeTrip?.destination,
-    activeTrip?.daily_budget_paise,
+    effectiveDestination,
+    activeTrip,
     selectedInterest,
     withinBudgetOnly,
     searchQuery,
@@ -186,7 +191,7 @@ export function ExplorePlacesView({
     }
   }
 
-  if (!activeTrip) {
+  if (!effectiveDestination) {
     return (
       <div className="mx-auto max-w-6xl px-4 py-8 sm:px-6">
         <div className="rounded-2xl border border-white/10 bg-[#121926] p-10 text-center space-y-4">
@@ -194,7 +199,7 @@ export function ExplorePlacesView({
             No Active Trip Selected
           </h1>
           <p className="mx-auto max-w-md text-sm text-slate-400">
-            Select one of the 24 curated Indian destinations on Trip Setup first so Explore Places can show attractions for your trip.
+            Select a destination city on Trip Setup first so Explore Places can show attractions for your trip.
           </p>
           <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
             {!authUser && (
@@ -239,7 +244,7 @@ export function ExplorePlacesView({
     );
   }
 
-  const displayDestination = activeTrip.destination.trim().replace(/\s+/g, ' ');
+  const displayDestination = effectiveDestination.trim().replace(/\s+/g, ' ');
 
   return (
     <div className="mx-auto max-w-6xl space-y-6 px-4 py-8 sm:px-6">
@@ -249,7 +254,7 @@ export function ExplorePlacesView({
             Explore <span className="italic font-normal text-[#DFC486]">Places</span>
           </h1>
           <p className="mt-1 text-sm text-slate-400">
-            Offline curated attractions across 24 Indian destinations with student-budget estimates (approximate; verify ticket counters locally).
+            Curated attractions in {displayDestination} with student-budget estimates (approximate; verify ticket counters locally).
           </p>
         </div>
 
@@ -329,15 +334,17 @@ export function ExplorePlacesView({
           </div>
 
           <div className="flex flex-wrap items-center gap-3">
-            <label className="flex items-center gap-2 text-xs text-slate-300 cursor-pointer whitespace-nowrap">
-              <input
-                type="checkbox"
-                checked={withinBudgetOnly}
-                onChange={(e) => setWithinBudgetOnly(e.target.checked)}
-                className="h-3.5 w-3.5 rounded accent-[#DFC486]"
-              />
-              Within {formatPaiseToINR(activeTrip.daily_budget_paise)} daily cap
-            </label>
+            {activeTrip && (
+              <label className="flex items-center gap-2 text-xs text-slate-300 cursor-pointer whitespace-nowrap">
+                <input
+                  type="checkbox"
+                  checked={withinBudgetOnly}
+                  onChange={(e) => setWithinBudgetOnly(e.target.checked)}
+                  className="h-3.5 w-3.5 rounded accent-[#DFC486]"
+                />
+                Within {formatPaiseToINR(activeTrip.daily_budget_paise)} daily cap
+              </label>
+            )}
 
             <div className="relative w-full sm:w-64">
               <Search

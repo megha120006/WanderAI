@@ -6,7 +6,7 @@ import { createServer as createViteServer } from 'vite';
 import { seedDatabase } from './src/db/seed.ts';
 import { createApiRouter } from './src/server/routes.ts';
 
-const PORT = 3000;
+const PORT = Number(process.env.PORT) || 3000;
 
 async function startServer() {
   // Ensure SQLite schema is initialized and curated student places/trips are seeded
@@ -48,7 +48,7 @@ async function startServer() {
       if (fs.existsSync(indexHtml)) {
         res.sendFile(indexHtml);
       } else {
-        res.status(404).send('Build output not found. Run npm run build first.');
+        res.status(404).send('Build output not found. Run the build first (bun run build).');
       }
     });
   }
