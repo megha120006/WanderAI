@@ -1,0 +1,6 @@
+{
+  "name": "AI Travel Planner",
+  "description": "Budget-first itinerary and expense planner for student travel groups with paise-accurate tracking and AI-assisted day planning.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
